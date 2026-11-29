@@ -1,6 +1,6 @@
-#include "jet_calc.h"
-
 #define _USE_MATH_DEFINES
+
+#include "jet_calc.h"
 #include <cmath>
 #include <initializer_list>
 #include <utility>
@@ -469,7 +469,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double con_beta_Tim = std::abs(beta_Tim) - 65;// Turbine inlet angle less than 65 degrees
         double u_Toa = compute_u_a(m_HPT, P_5/(R*T_5), T_5, 0, gamma_HPT, A_To);
         // Phi and psi follow the definitions in Dixon and Hall
-        // It is calculated with reference to the turbine tip inlet speed. This is apparently the 
+        // It is calculated with reference to the turbine tip inlet speed. This is apparently the
         // standard but might apply only to axial turbines where blade speed doesn't vary much axially
         double R_T_mean = 0.5*(R_Tim+R_Tom); // NOTE: this is an arbitrarily selected "mean" radius to
         // match the turbine phi and psi estimation to existing empirical efficiency data assuming a constant
@@ -683,7 +683,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double R_6 = std::pow((m_dot*(1+f))/(u_6*(Ps_0/(R*Ts_6)))/M_PI,0.5);
         double F_core = m_dot*((1+f)*u_6 - u_0);
         double F = F_core + F_fan;
-        double con_F = 667.233-F; // Thrust at least 150lbf
+        double con_F = 444.822-F; // Thrust at least 100lbf
         // Mass model
         double m_Compressor_conical = std::abs((M_PI*(R_Cih*R_Cih*R_Cih - R_Coh*R_Coh*R_Coh)))*(rho_C/3);
         double m_Compressor_prismatic = (R_Cot - R_Coh)*M_PI*R_Coh*R_Coh
@@ -709,7 +709,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         R_overall = std::max({R_overall,R_Cit,R_Cot,R_Tit,R_Tot});
         double m_Wall = 2* M_PI * R_overall * (len_Combustor + 0.02) * 0.00065 * 8000;
         double m_Combustor = 2*M_PI*(0.5*R_overall + 0.8*R_overall)*len_Combustor*0.00065*8000;
-        
+
         double m_LPT_conical = std::abs(M_PI*(std::pow(R_LPTih,3)-std::pow(R_LPToh,3)))*rho_T/3.;
         double m_LPT_prismatic = 0.67 * ((R_LPTot-R_LPToh)+(R_LPTih - R_LPToh))*M_PI*R_LPTot*R_LPTot*rho_T;
         double m_LPT = std::max(m_LPT_conical,m_LPT_prismatic);
@@ -723,32 +723,160 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                         (aft_fan_ ? m_nozzle : m_Nozzle)+m_Shaft+m_Wall+m_Combustor
                         +(aft_fan_ ? m_LPT+m_LPTNGV+m_transition+m_fan : 0.));
 
+        //Cost Model
+
+        // -------- SHARED SETTINGS --------
+        double pi = std::acos(-1.0);
+        double omega_lpt = omega;       // Replace with actual LPT speed if different.
+        double AR_lpt = AR_hpt;         // Change if LPT aspect ratio differs.
+        double stock_factor = 1.0;      // Purchased stock mass / finished blade mass.
+
+        // -------- HPT BLADE GEOMETRY --------
+        double r_m_hpt = (R_Tih + R_Tit) / 2.0;
+        double h_hpt = R_Tit - R_Tih;
+        double U_in_hpt = omega * r_m_hpt;
+        double U_out_hpt = omega * R_Tom;
+
+        // Angles in radians.
+        double beta_in_hpt = std::atan2(u_Tith_STAT - U_in_hpt, u_Tia);
+        double beta_out_hpt = std::atan2(-U_out_hpt, u_Toa);
+
+        double c_axial_hpt = h_hpt / AR_hpt;
+        double v_ratio_hpt = (u_Tith_STAT - U_in_hpt) / (-U_out_hpt);
+        double factor_hpt = (v_ratio_hpt - 1.0) * std::sin(2.0 * beta_out_hpt);
+        double spacing_hpt = (Z_target / factor_hpt) * c_axial_hpt;
+
+        double num_blades_hpt = std::max(
+            1.0, std::round(2.0 * pi * r_m_hpt / spacing_hpt));
+        double num_vanes_hpt = num_blades_hpt; // Preliminary assumption.
+
+        double chord_hpt = c_axial_hpt /
+            std::cos(0.5 * (beta_in_hpt + beta_out_hpt));
+        double delta_hpt = beta_out_hpt - beta_in_hpt;
+        double arc_length_hpt = std::abs(delta_hpt) < 1e-8 ? chord_hpt
+            : chord_hpt * delta_hpt / (2.0 * std::sin(0.5 * delta_hpt));
+        double A_b_hpt = 0.6808833333333333 * tickness_ratio *
+            chord_hpt * arc_length_hpt;
+
+        // -------- HPT COST --------
+        // Material price: currency/kg. Labor times: hours/part.
+        double stock_b_hpt = stock_factor * A_b_hpt * h_hpt * rho_T;
+        double stock_v_hpt = stock_b_hpt; // Preliminary assumption.
+
+        double cost_per_blade_hpt =
+            work_per_hour * (fab_tb + mach_tb + insp_tb)
+            + stock_b_hpt * mat_price;
+
+        double cost_per_vane_hpt =
+            work_per_hour * (fab_tv + mach_tv + insp_tv)
+            + stock_v_hpt * mat_price;
+
+        double cost_blades_hpt = cost_per_blade_hpt * num_blades_hpt;
+        double cost_vanes_hpt = cost_per_vane_hpt * num_vanes_hpt;
+        double cost_hpt_disk = 350.0;
+        double cost_hpt_casing = 210.0;
+
+        double cost_hpt = cost_blades_hpt + cost_vanes_hpt
+            + cost_hpt_disk + cost_hpt_casing;
+
+        // -------- LPT BLADE GEOMETRY --------
+        double r_m_lpt = (R_LPTih + R_LPTit) / 2.0;
+        double h_lpt = R_LPTit - R_LPTih;
+        double U_in_lpt = omega_lpt * r_m_lpt;
+        double U_out_lpt = omega_lpt * R_LPTom;
+
+        // Angles in radians.
+        double beta_in_lpt = std::atan2(u_LPTith_STAT - U_in_lpt, u_LPTia);
+        double beta_out_lpt = std::atan2(-U_out_lpt, u_LPToa);
+
+        double c_axial_lpt = h_lpt / AR_lpt;
+        double v_ratio_lpt = (u_LPTith_STAT - U_in_lpt) / (-U_out_lpt);
+        double factor_lpt = (v_ratio_lpt - 1.0) * std::sin(2.0 * beta_out_lpt);
+        double spacing_lpt = (Z_target / factor_lpt) * c_axial_lpt;
+
+        double num_blades_lpt = std::max(
+            1.0, std::round(2.0 * pi * r_m_lpt / spacing_lpt));
+        double num_vanes_lpt = num_blades_lpt; // Preliminary assumption.
+
+        double chord_lpt = c_axial_lpt /
+            std::cos(0.5 * (beta_in_lpt + beta_out_lpt));
+        double delta_lpt = beta_out_lpt - beta_in_lpt;
+        double arc_length_lpt = std::abs(delta_lpt) < 1e-8 ? chord_lpt
+            : chord_lpt * delta_lpt / (2.0 * std::sin(0.5 * delta_lpt));
+        double A_b_lpt = 0.6808833333333333 * tickness_ratio *
+            chord_lpt * arc_length_lpt;
+
+        // -------- LPT COST --------
+        double stock_b_lpt = stock_factor * A_b_lpt * h_lpt * rho_T;
+        double stock_v_lpt = stock_b_lpt; // Preliminary assumption.
+
+        double cost_per_blade_lpt =
+            work_per_hour * (fab_tb + mach_tb + insp_tb)
+            + stock_b_lpt * mat_price;
+
+        double cost_per_vane_lpt =
+            work_per_hour * (fab_tv + mach_tv + insp_tv)
+            + stock_v_lpt * mat_price;
+
+        double cost_blades_lpt = cost_per_blade_lpt * num_blades_lpt;
+        double cost_vanes_lpt = cost_per_vane_lpt * num_vanes_lpt;
+        double cost_lpt_disk = 500.0;
+        double cost_lpt_casing = 210.0;
+
+        double cost_lpt = cost_blades_lpt + cost_vanes_lpt
+            + cost_lpt_disk + cost_lpt_casing;
+
+        // -------- TOTAL TURBINE COST --------
+        double cost_turbines = cost_hpt + cost_lpt;
+
+        ///Compressor Cost////
+        double stock_factor_comp = 3.0; // Preliminary assumption.
+        double stock_comp = stock_factor_comp * m_Compressor;
+
+        double cost_comp_rotor =
+            stock_comp * mat_price_comp
+            + work_per_hour * (fab_comp + mach_comp + insp_comp);
+
+        double stock_factor_diff = 2.0;
+        double stock_diff = stock_factor_diff * m_Diffuser;
+
+        double cost_comp_diffuser =
+            stock_diff * mat_price_diff
+            + work_per_hour * (fab_diff + mach_diff + insp_diff);
+
+        double cost_comp_casing = 300;
+
+        double cost_compressor =
+            cost_comp_rotor + cost_comp_diffuser + cost_comp_casing;
+
+        double turbomachinary_cost = cost_compressor + cost_turbines;
+
 
         //Calculate objective and normalize
         double Isp = (F/(m_dot*f*g));
         double con_min_Isp = min_isp_ - Isp;
 
-        vector_double ret = {m_total,//-(35*(std::min(F/355.86,1.25))+25*std::min(1.50/(3600/Isp),1.25)+10*std::min(F/(g*m_total*10),1.25)), 
-            // 0*con_beta_Ci_tip/70., 
-            con_beta_Co/70., 
-            // 0*con_beta_NGV/70., 
-            // 0*con_beta_Tim/70., 
-            // 0*con_beta_Tom/70., // All the beta constraints are zeroed, so that 
+        vector_double ret = {m_total,//-(35*(std::min(F/355.86,1.25))+25*std::min(1.50/(3600/Isp),1.25)+10*std::min(F/(g*m_total*10),1.25)),
+            // 0*con_beta_Ci_tip/70.,
+            con_beta_Co/70.,
+            // 0*con_beta_NGV/70.,
+            // 0*con_beta_Tim/70.,
+            // 0*con_beta_Tom/70., // All the beta constraints are zeroed, so that
             // // designs are not rejected on the basis of high metal angle
-            con_cordier_compressor, 
-            con_Diff_C/0.55, 
-            con_DoR/0.4, 
-            con_M_Ci_tip, 
-            con_M_Co_ROT, 
-            con_M_Co_STAT, 
+            con_cordier_compressor,
+            con_Diff_C/0.55,
+            con_DoR/0.4,
+            con_M_Ci_tip,
+            con_M_Co_ROT,
+            con_M_Co_STAT,
             con_R_Coh,
             hpt_mach.ngv_hub-0.9,
             hpt_mach.inlet_hub-0.8,
             hpt_mach.outlet_hub-0.9,
-            con_phi_T, 
-            con_psi_T, 
+            con_phi_T,
+            con_psi_T,
             con_k_T/0.5,
-            con_T_width/0.01, // con_turbine_diffusion, 
+            con_T_width/0.01, // con_turbine_diffusion,
             con_turbine_outlet_width/0.01,
             con_R_Toh/0.005,
             con_sigma_max_Ci/1.0e9,
@@ -765,15 +893,15 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                 con_phi_LPT,
                 con_psi_LPT,
                 con_k_LPT/0.5,
-                con_Mach_fan_tip, 
+                con_Mach_fan_tip,
                 con_cordier_fan,
                 con_sigma_max_LPTo/1.e9,
                 (0.004-R_LPToh)/0.005,
                 lpt_mach.outlet_hub-0.9,
-                con_DoR_LPT/0.4, 
-                lpt_mach.ngv_hub-0.9, 
+                con_DoR_LPT/0.4,
+                lpt_mach.ngv_hub-0.9,
                 lpt_mach.inlet_hub-0.8,
-                con_LPT_width/0.01, 
+                con_LPT_width/0.01,
                 con_LPT_outlet_width/0.01,
                 con_sigma_max_LPTi/1.e9
             });
@@ -941,6 +1069,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                     cad["[0/1] Fan inferred outlet velocity valid"] = std::isfinite(fan_ca) ? 1. : 0.;
                 }
                 (*results_ptr)["[N] Total thrust"] = F;
+                (*results_ptr)["[$] Turbomachinary Cost"] = turbomachinary_cost;
                 (*results_ptr)["[N] Core thrust"] = F_core;
                 (*results_ptr)["[N] Fan thrust"] = F_fan;
                 (*results_ptr)["[s] Specific impulse"] = Isp;
