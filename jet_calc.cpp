@@ -251,7 +251,7 @@ vector_double::size_type problem_jet_calc::get_nec() const{
     return 0;
 }
 vector_double::size_type problem_jet_calc::get_nic() const{
-    return aft_fan_ ? 44 : 26;
+    return aft_fan_ ? 45 : 26;
 }
 
 std::pair<vector_double, vector_double> problem_jet_calc::get_bounds() const{
@@ -539,7 +539,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double M_LPTNGVo = 0., M_LPTi = 0., M_LPToa = 0.;
         double beta_LPTNGV = 0., beta_LPTim = 0., beta_LPTom = 0.;
         double con_DoR_LPT = 0., con_LPT_migration = 0.;
-        double con_LPT_width = 0., con_LPT_outlet_width = 0., con_sigma_max_LPTi = 0.;
+        double con_LPT_width = 0., con_LPT_outlet_width = 0., con_sigma_max_LPTi = 0.,con_fan_acceleration = 0.;
         if (aft_fan_) {
             // LPT: same inlet/rotor/outlet convention as HPT; zero exit swirl.
             const auto lpt_mix = mix_bearing_return(m_HPT,cp_HPT,T_5,
@@ -663,7 +663,15 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             spec_dia_fan = std::pow(psi_fan,0.25)/std::pow(phi_fan,0.5);
             // The expression for the cordier line is based on the compressor cordier line at https://manual.cfturbo.com/en/index.html?cordier.html
             con_cordier_fan = is_cordier(spec_speed_fan, spec_dia_fan, 10.);// The compressor must be in range of the Cordier line
+            // Mandate expansion in the fan nozzle
 
+            double u_fanoa = compute_u_a(m_dot_fan,P_fano/(R*T_fano),T_fano,
+                    0.,gam_c,M_PI*(R_fan*R_fan-R_fan_hub*R_fan_hub));
+            if(std::isnan(u_fanoa)){
+                vector_double ret(1+static_cast<int>(get_nec())+static_cast<int>(get_nic()),1e+6);
+                return ret;
+            }
+            con_fan_acceleration = u_fanoa - u_fannoz;
 
         }
 
@@ -723,7 +731,6 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                         (aft_fan_ ? m_nozzle : m_Nozzle)+m_Shaft+m_Wall+m_Combustor
                         +(aft_fan_ ? m_LPT+m_LPTNGV+m_transition+m_fan : 0.));
 
-
         //Calculate objective and normalize
         double Isp = (F/(m_dot*f*g));
         double con_min_Isp = min_isp_ - Isp;
@@ -775,7 +782,8 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                 lpt_mach.inlet_hub-0.8,
                 con_LPT_width/0.01, 
                 con_LPT_outlet_width/0.01,
-                con_sigma_max_LPTi/1.e9
+                con_sigma_max_LPTi/1.e9,
+                con_fan_acceleration/100.
             });
         }
 
