@@ -91,6 +91,28 @@ struct problem_jet_calc{
         static constexpr double sigma_max_C = 880000000.;// 880MPa for Ti6Al4V
         static constexpr double FOS_T = 1.5;
         static constexpr double FOS_C = 1.5;
+
+        //cost model constants
+        static constexpr double AR_hpt = 2.0;
+        static constexpr double Z_target = 0.85;
+        static constexpr double mat_price = 80;
+        static constexpr double mat_price_comp = 150;
+        static constexpr double mat_price_diff = 150;
+        static constexpr double tickness_ratio = 1.5;
+        static constexpr double fab_tb = 1;
+        static constexpr double mach_tb = 1.2;
+        static constexpr double insp_tb = 0.3;
+        static constexpr double fab_tv = 0.8;
+        static constexpr double mach_tv = 0.8;
+        static constexpr double insp_tv = 0.2;
+        static constexpr double fab_comp = 2;
+        static constexpr double mach_comp = 12;
+        static constexpr double insp_comp = 2;
+        static constexpr double fab_diff = 1;
+        static constexpr double mach_diff = 4;
+        static constexpr double insp_diff = 0.5;
+        static constexpr double work_per_hour = 85;
+
         vector_double::size_type get_nec() const;
         vector_double::size_type get_nic() const;
         vector_double fitness(const vector_double &x, std::unordered_map<std::string,double> *results_ptr = nullptr) const;
