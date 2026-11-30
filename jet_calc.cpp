@@ -251,7 +251,7 @@ vector_double::size_type problem_jet_calc::get_nec() const{
     return 0;
 }
 vector_double::size_type problem_jet_calc::get_nic() const{
-    return aft_fan_ ? 45 : 26;
+    return aft_fan_ ? 47 : 27;
 }
 
 std::pair<vector_double, vector_double> problem_jet_calc::get_bounds() const{
@@ -519,6 +519,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         // Opposing-sign hub/shroud migration, allowing a stationary boundary.
         // Normalize the product (m^2) by a 10 mm reference length squared.
         const double con_HPT_migration = (R_Tih-R_Toh)*(R_Tit-R_Tot)/(0.01*0.01);
+        double con_HPT_area_expansion = A_Ti - A_To;
         double con_turbine_tip_geom = R_Tit - R_Tot;
         double con_turbine_hub_geom = R_Toh - R_Tih;
 
@@ -540,6 +541,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double beta_LPTNGV = 0., beta_LPTim = 0., beta_LPTom = 0.;
         double con_DoR_LPT = 0., con_LPT_migration = 0.;
         double con_LPT_width = 0., con_LPT_outlet_width = 0., con_sigma_max_LPTi = 0.,con_fan_acceleration = 0.;
+        double con_LPT_area_expansion = 0.;
         if (aft_fan_) {
             // LPT: same inlet/rotor/outlet convention as HPT; zero exit swirl.
             const auto lpt_mix = mix_bearing_return(m_HPT,cp_HPT,T_5,
@@ -672,6 +674,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                 return ret;
             }
             con_fan_acceleration = u_fanoa - u_fannoz;
+            con_LPT_area_expansion = A_LPTi - A_LPTo;
 
         }
 
@@ -691,7 +694,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double R_6 = std::pow((m_dot*(1+f))/(u_6*(Ps_0/(R*Ts_6)))/M_PI,0.5);
         double F_core = m_dot*((1+f)*u_6 - u_0);
         double F = F_core + F_fan;
-        double con_F = 667.233-F; // Thrust at least 150lbf
+        double con_F = (667.233)*(2./3.)-F; // Thrust at least 100lbf
         // Mass model
         double m_Compressor_conical = std::abs((M_PI*(R_Cih*R_Cih*R_Cih - R_Coh*R_Coh*R_Coh)))*(rho_C/3);
         double m_Compressor_prismatic = (R_Cot - R_Coh)*M_PI*R_Coh*R_Coh
@@ -757,6 +760,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             con_k_T/0.5,
             con_T_width/0.01, // con_turbine_diffusion, 
             con_turbine_outlet_width/0.01,
+            con_HPT_area_expansion,
             con_R_Toh/0.005,
             con_sigma_max_Ci/1.0e9,
             con_sigma_max_Co/1.0e9,
@@ -783,7 +787,8 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                 con_LPT_width/0.01, 
                 con_LPT_outlet_width/0.01,
                 con_sigma_max_LPTi/1.e9,
-                con_fan_acceleration/100.
+                con_fan_acceleration/100.,
+                con_LPT_area_expansion/0.01
             });
         }
 
@@ -795,8 +800,8 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             ret.insert(ret.end(), {lpt_mach.inlet_shroud-0.8,lpt_mach.outlet_shroud-0.9});
 
         // Append one geometry heuristic per turbine.
-        ret.push_back(0.*con_HPT_migration);
-        if (aft_fan_) ret.push_back(0.*con_LPT_migration);
+        ret.push_back(con_HPT_migration);
+        if (aft_fan_) ret.push_back(con_LPT_migration);
 
         if (invalid_ret(ret)) return penalty();
 
