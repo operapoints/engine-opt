@@ -38,7 +38,7 @@ struct problem_jet_calc{
         static constexpr double aft_lower[] = {-300., 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 0.015, 0.015};
         static constexpr double aft_upper[] = {0., 20000., 0.2, 0.2, 300., 0.2, 0.2, 0.2};
         // Fan efficiency remains provisional; the fork header was not supplied.
-        double eta_fan = 0.85;
+        double eta_fan = 0.80;
         // User-selected fan inlet relative tip Mach limit.
         double M_max_fan = 1.2;
         // Inspection-only mixed-flow layout. Positive angles point radially outward
@@ -71,7 +71,7 @@ struct problem_jet_calc{
         static constexpr double Ts_0 = 298.;
         static constexpr double Ps_0 = 101325.;
         static constexpr double Ps_6 = Ps_0;
-        static constexpr double u_0 = 0.;
+        static constexpr double u_0 = 140.;
 
         static constexpr double h_ker = 43e+6;
 
@@ -97,7 +97,7 @@ struct problem_jet_calc{
         std::pair<vector_double, vector_double> get_bounds() const;
     private:
         bool aft_fan_ = false;
-        double min_isp_ = 4750.;
+        double min_isp_ = 4250.;
     public:
         double compute_u_a(double m_dot,
                         double rho_t,

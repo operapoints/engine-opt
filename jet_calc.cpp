@@ -168,7 +168,8 @@ void print_jet_inspection(std::ostream& stream,
            << "  Chord estimates use span/1.5; blade count, camber, thickness, stagger, row gaps and absolute axial positions remain unspecified.\n"
            << "  Nozzle exit is the cycle's fully expanded circular area; a centrebody requires a new annulus layout.\n";
     if (results.count("[m] Fan hub radius"))
-        stream << "  Fan inlet coupled hub follows LPT inlet; mass flow uses the outlet annulus. Inlet angles use the model inlet speed.\n"
+        stream << "  Fan inlet hub follows LPT inlet; u_fani sets the isentropic fan-face state and inlet-annulus mass flow.\n"
+               << "  Fan inlet total state equals the freestream total state; inlet duct losses and heat transfer are not included.\n"
                << "  Fan outlet swirl is inferred from Euler work with zero inlet swirl; axial speed uses outlet annulus continuity. No downstream deswirler is modeled.\n"
                << "  Fan nozzle annular exit radii assume the rotor outlet hub continues downstream.\n"
                << "  Nonfinite inferred fan angles mean that this added diagnostic has no physical solution.\n";
@@ -529,6 +530,8 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double T_nozzle = T_5, cp_nozzle = cp_HPT, gamma_nozzle = gamma_HPT;
         double R_LPTot = 0., R_LPToh = 0., R_fan_hub = 0., R_fan = 0., m_dot_fan = 0.;
         double D_T_fan = 0., T_fano = 0., P_fano = 0., F_fan = 0., u_LPToa = 0.;
+        double R_fan_hub_i = 0., A_fani = 0., A_fano = 0.;
+        double Ts_fani = 0., Ps_fani = 0., rhos_fani = 0., M_fani = 0.;
         double phi_LPT = 0., psi_LPT = 0., phi_fan = 0., psi_fan = 0.;
         double spec_speed_fan = 0., spec_dia_fan = 0.;
         double con_LPT_backpres = 0., con_sigma_max_LPTo = 0., con_Mach_fan_tip = 0.;
@@ -556,10 +559,6 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             if (!(T_6 > 0. && T_LPTin + D_T_LPT/eta_T > 0.)) return penalty();
             P_6 = P_5*std::pow((T_LPTin+(D_T_LPT/eta_T))/T_LPTin,(gamma_LPT/(gamma_LPT-1)));
             con_LPT_backpres = Ps_6 - P_6;
-            double Ts_fani = T_0 - ((u_fani*u_fani)/(2*C_pc));
-            double Ps_fani = P_0 * std::pow((Ts_fani/T_0),(gam_c/(gam_c-1)));
-            double rhos_fani = Ps_fani/(R*Ts_fani);
-
             R_LPTot = R_LPTom + A_LPTo/(4*M_PI*R_LPTom);
             R_LPToh = R_LPTom - A_LPTo/(4*M_PI*R_LPTom);
 
@@ -567,11 +566,25 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             R_fan_hub = R_LPTot + lpt_fan_seal_gap;
             // The design variable remains the aerodynamic fan blade radial span.
             R_fan = fan_blade_width + R_fan_hub;
+            R_fan_hub_i = R_LPTit + lpt_fan_seal_gap;
+            if (!(R_fan > R_fan_hub_i)) return penalty();
+            A_fani = M_PI*(R_fan*R_fan - R_fan_hub_i*R_fan_hub_i);
+            A_fano = M_PI*(R_fan*R_fan - R_fan_hub*R_fan_hub);
+
+            // Quasi-1D inlet: adiabatic, isentropic and zero swirl from the
+            // freestream total state to the physical fan inlet annulus.
+            // u_fani prescribes the fan-face axial velocity; continuity sets
+            // mass flow here, not at the generally different outlet annulus.
+            Ts_fani = T_0 - u_fani*u_fani/(2*C_pc);
+            if (!(std::isfinite(Ts_fani) && Ts_fani > 0.)) return penalty();
+            Ps_fani = P_0*std::pow(Ts_fani/T_0,gam_c/(gam_c-1));
+            rhos_fani = Ps_fani/(R*Ts_fani);
+            M_fani = u_fani/std::sqrt(gam_c*R*Ts_fani);
+            m_dot_fan = rhos_fani*u_fani*A_fani;
+            if (!(std::isfinite(m_dot_fan) && m_dot_fan > 0.)) return penalty();
             // Direct relative Mach residual stays finite when axial speed alone exceeds the limit.
             con_Mach_fan_tip = std::sqrt((u_fani*u_fani + omega_LPT*omega_LPT*R_fan*R_fan)
                                                 /(gam_c*R*Ts_fani)) - M_max_fan;
-            double A_fan = M_PI*(R_fan*R_fan - R_fan_hub*R_fan_hub);
-            m_dot_fan = A_fan * u_fani* rhos_fani;
             D_T_fan = -(cp_LPT*m_LPT_flow*D_T_LPT)/(C_pc*m_dot_fan);
             T_fano = D_T_fan+T_0;
             P_fano = P_0*std::pow((T_0+eta_fan*D_T_fan)/T_0,(gam_c/(gam_c-1)));
@@ -637,8 +650,6 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             // reacts through the LPT root, with equal effective metal areas
             // and common density rho_T. Fan tip radius is constant axially;
             // fan hub follows the local LPT tip with the same radial seal gap.
-            const double R_fan_hub_i = R_LPTit + lpt_fan_seal_gap;
-            if (!(R_fan > R_fan_hub_i)) return penalty();
             const double R_shroud_i = 0.5*(R_LPTit + R_fan_hub_i);
             const double R_shroud_o = 0.5*(R_LPTot + R_fan_hub);
             // Original mean-span shroud mass surrogate: AR = 1.5,
@@ -658,7 +669,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             con_sigma_max_LPTi = FOS_T*sigma_max_LPTi-sigma_max_T;
             con_sigma_max_LPTo = FOS_T*sigma_max_LPTo-sigma_max_T;
             // Use Q/(pi*omega*r^3), consistent with main's Cordier convention.
-            phi_fan = (u_fani*A_fan/(M_PI*R_fan*R_fan)) / (omega_LPT*R_fan);
+            phi_fan = (u_fani*A_fani/(M_PI*R_fan*R_fan)) / (omega_LPT*R_fan);
             psi_fan = (2*C_pc*D_T_fan) / (omega_LPT*omega_LPT*R_fan*R_fan);
 
             spec_speed_fan = std::pow(phi_fan,0.5)/std::pow(psi_fan,0.75);
@@ -668,8 +679,8 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
             // Mandate expansion in the fan nozzle
 
             double u_fanoa = compute_u_a(m_dot_fan,P_fano/(R*T_fano),T_fano,
-                    0.,gam_c,M_PI*(R_fan*R_fan-R_fan_hub*R_fan_hub));
-            if(std::isnan(u_fanoa)){
+                    0.,gam_c,A_fano);
+            if(!std::isfinite(u_fanoa)){
                 vector_double ret(1+static_cast<int>(get_nec())+static_cast<int>(get_nic()),1e+6);
                 return ret;
             }
@@ -703,7 +714,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double m_Turbine_conical = std::abs((M_PI*(R_Tih*R_Tih*R_Tih - R_Toh*R_Toh*R_Toh)))*(rho_T/3);
         // Assume mass is prop to a disc of the same height as the axial blade length
         // Axial blade length guesses blade AR about 1.5 referenced to the avg blade passage
-        double m_Turbine_prismatic = 0.67*0.5*((R_Tot - R_Toh)+(R_Tit-R_Tih))*M_PI*R_Tot*R_Tot
+        double m_Turbine_prismatic = 0.67*0.5*((R_Tot - R_Toh)+(R_Tit-R_Tih))*M_PI*(0.5*(R_Tih +R_Toh))*(0.5*(R_Tih +R_Toh))
             * rho_T; // volume in m^3 -> mass in kg
         double m_Turbine = std::max(m_Turbine_conical, m_Turbine_prismatic);
         // Diffuser mass proportional to spec speed and component radius squared
@@ -722,7 +733,7 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
         double m_Combustor = 2*M_PI*(0.5*R_overall + 0.8*R_overall)*len_Combustor*0.00065*8000;
         
         double m_LPT_conical = std::abs(M_PI*(std::pow(R_LPTih,3)-std::pow(R_LPToh,3)))*rho_T/3.;
-        double m_LPT_prismatic = 0.67 * ((R_LPTot-R_LPToh)+(R_LPTih - R_LPToh))*M_PI*R_LPTot*R_LPTot*rho_T;
+        double m_LPT_prismatic = 0.67 * ((R_LPTot-R_LPToh)+(R_LPTit - R_LPTih))*M_PI*(0.5*(R_LPTih+R_LPToh))*(0.5*(R_LPTih+R_LPToh))*rho_T;
         double m_LPT = std::max(m_LPT_conical,m_LPT_prismatic);
         double m_LPTNGV = (0.2885/(0.0315287*0.0315287))*R_LPTit*R_LPTit;
         double m_transition = M_PI*(std::abs(R_LPTit*R_LPTit - R_Tot*R_Tot)+std::abs(R_LPTih*R_LPTih - R_Toh*R_Toh))*1.414*0.003*rho_T;
@@ -924,11 +935,17 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                     cad["[rpm] LPT shaft speed"] = omega_LPT*60./(2*M_PI);
                     cad["[m] LPT rotor axial chord (rough AR 1.5)"] = 0.5*((R_LPTit-R_LPTih)+(R_LPTot-R_LPToh))/1.5;
                     cad["[Pa] LPT outlet static pressure"] = P_6*std::pow(Ts_LPTo/T_6,gamma_LPT/(gamma_LPT-1));
-                    // Fan flow model uses the OUTLET annulus for its inlet mass flow.
-                    // Expose that reference separately from the coupled inlet hub geometry.
-                    annulus("Fan inlet coupled geometry",R_LPTit+lpt_fan_seal_gap,R_fan);
+                    // Distinct inlet/outlet annuli share the same conserved mass flow.
+                    annulus("Fan inlet coupled geometry",R_fan_hub_i,R_fan);
                     annulus("Fan outlet",R_fan_hub,R_fan);
-                    cad["[m^2] Fan mass-flow reference area"] = M_PI*(R_fan*R_fan-R_fan_hub*R_fan_hub);
+                    cad["[m^2] Fan mass-flow reference area"] = A_fani;
+                    cad["[Pa] Fan inlet total pressure"] = P_0;
+                    cad["[K] Fan inlet total temperature"] = T_0;
+                    cad["[Pa] Fan inlet static pressure"] = Ps_fani;
+                    cad["[K] Fan inlet static temperature"] = Ts_fani;
+                    cad["[kg/m^3] Fan inlet static density"] = rhos_fani;
+                    cad["[] Fan inlet axial Mach"] = M_fani;
+                    cad["[kg/s] Fan inlet continuity residual"] = m_dot_fan-rhos_fani*u_fani*A_fani;
                     const double fan_exit_ts = T_fano*std::pow(Ps_6/P_fano,(gam_c-1)/gam_c);
                     const double fan_exit_speed = std::sqrt(gam_c*R*fan_exit_ts)*
                         std::sqrt((2/(gam_c-1))*(std::pow(P_fano/Ps_6,(gam_c-1)/gam_c)-1));
@@ -941,14 +958,14 @@ vector_double problem_jet_calc::fitness(const vector_double &x, std::unordered_m
                     cad["[Pa] Fan nozzle exit static pressure"] = Ps_6;
                     cad["[rad/s] Fan shaft speed"] = omega_LPT;
                     cad["[rpm] Fan shaft speed"] = omega_LPT*60./(2*M_PI);
-                    rotor_angles("Fan inlet",omega_LPT,R_LPTit+lpt_fan_seal_gap,R_fan,u_fani,0.);
+                    rotor_angles("Fan inlet",omega_LPT,R_fan_hub_i,R_fan,u_fani,0.);
                     const double fan_mean = 0.5*(R_fan_hub+R_fan);
                     const double fan_vortex = C_pc*D_T_fan/omega_LPT;
                     double fan_ca = std::numeric_limits<double>::quiet_NaN();
                     // A diagnostic root failure must never send fitness to the penalty path.
                     try {
                         fan_ca = compute_u_a(m_dot_fan,P_fano/(R*T_fano),T_fano,
-                            fan_vortex/fan_mean,gam_c,cad.at("[m^2] Fan mass-flow reference area"));
+                            fan_vortex/fan_mean,gam_c,A_fano);
                     } catch (const boost::math::evaluation_error&) {}
                     rotor_angles("Fan outlet (inferred)",omega_LPT,R_fan_hub,R_fan,fan_ca,fan_vortex);
                     cad["[0/1] Fan inferred outlet velocity valid"] = std::isfinite(fan_ca) ? 1. : 0.;
